@@ -1,0 +1,7 @@
+{
+  "name": "backend",
+  "private": true,
+  "scripts": {
+    "test": "node -e \"console.log('no tests yet')\""
+  }
+}

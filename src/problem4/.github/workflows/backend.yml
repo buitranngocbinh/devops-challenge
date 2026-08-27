@@ -1,0 +1,90 @@
+name: backend
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "apps/backend/**"
+      - ".github/workflows/backend.yml"
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: GitHub environment to deploy
+        required: true
+        type: choice
+        options:
+          - staging
+          - production
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: backend-${{ github.event.inputs.environment || 'staging' }}
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: apps/backend/package-lock.json
+      - run: npm ci
+      - run: npm test
+
+  deploy:
+    needs: test
+    runs-on: ubuntu-latest
+    environment:
+      name: ${{ github.event.inputs.environment || 'staging' }}
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION }}
+      DEPLOY_BUCKET: ${{ vars.DEPLOY_BUCKET }}
+      CODEDEPLOY_APP: ${{ vars.CODEDEPLOY_APP }}
+      CODEDEPLOY_GROUP: ${{ vars.CODEDEPLOY_GROUP }}
+      ARTIFACT: backend-${{ github.sha }}.zip
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Package revision
+        working-directory: apps/backend
+        run: |
+          zip -r "${GITHUB_WORKSPACE}/${ARTIFACT}" \
+            appspec.yml \
+            scripts \
+            package.json \
+            package-lock.json \
+            src \
+            -x "node_modules/*" "*.test.js"
+
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Upload revision to S3
+        run: aws s3 cp "${ARTIFACT}" "s3://${DEPLOY_BUCKET}/backend/${ARTIFACT}"
+
+      - name: Create CodeDeploy deployment
+        id: deploy
+        run: |
+          ID=$(aws deploy create-deployment \
+            --application-name "${CODEDEPLOY_APP}" \
+            --deployment-group-name "${CODEDEPLOY_GROUP}" \
+            --revision "revisionType=S3,s3Location={bucket=${DEPLOY_BUCKET},key=backend/${ARTIFACT},bundleType=zip}" \
+            --description "github.sha=${GITHUB_SHA}" \
+            --query deploymentId \
+            --output text)
+          echo "id=${ID}" >> "$GITHUB_OUTPUT"
+
+      - name: Wait for CodeDeploy
+        run: aws deploy wait deployment-successful --deployment-id "${{ steps.deploy.outputs.id }}"

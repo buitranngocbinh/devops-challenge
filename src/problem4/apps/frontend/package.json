@@ -1,0 +1,8 @@
+{
+  "name": "frontend",
+  "private": true,
+  "scripts": {
+    "test": "node -e \"console.log('no tests yet')\"",
+    "build": "mkdir -p dist && printf '%s\\n' '<!doctype html><title>app</title>' > dist/index.html"
+  }
+}
